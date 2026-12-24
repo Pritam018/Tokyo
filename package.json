@@ -1,0 +1,3 @@
+{ "name": "tokyo-flood-short", "private": true, "type": "module",
+  "scripts": { "render": "node render.mjs" },
+  "dependencies": { "playwright": "1.63.0" } }
