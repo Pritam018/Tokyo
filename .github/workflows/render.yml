@@ -1,0 +1,77 @@
+name: Render Tokyo flood short
+
+on:
+  workflow_dispatch:
+    inputs:
+      width:  { description: "Width in px (1440 = 2K vertical)", default: "1440" }
+      fps:    { description: "Frames per second", default: "60" }
+      crf:    { description: "x264 quality (lower = better, bigger)", default: "17" }
+      chunks: { description: "Parallel render jobs (1-40)", default: "20" }
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          CHUNKS: ${{ inputs.chunks }}
+        run: echo "matrix=$(python3 -c 'import os,json; print(json.dumps(list(range(max(1,min(40,int(os.environ["CHUNKS"])))))))')" >> "$GITHUB_OUTPUT"
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install ffmpeg, Playwright and Chromium
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Render part ${{ matrix.chunk }}
+        env:
+          WIDTH: ${{ inputs.width }}
+          FPS: ${{ inputs.fps }}
+          CRF: ${{ inputs.crf }}
+          CHUNKS: ${{ strategy.job-total }}
+        run: node render.mjs --chunk ${{ matrix.chunk }} --chunks "$CHUNKS" --width "$WIDTH" --fps "$FPS" --crf "$CRF"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.chunk }}
+          path: out/parts/*.mp4
+          retention-days: 3
+
+  merge:
+    needs: [plan, render]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: out/parts
+          merge-multiple: true
+      - name: Join parts and add sound
+        env:
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+        run: node render.mjs --merge --chunks "$(echo "$MATRIX" | jq length)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tokyo-flood-short-2k60
+          path: out/tokyo_flood_2k60.mp4
+          compression-level: 0
+          
